@@ -4,3 +4,17 @@ __pycache__/
 *.pyc
 CLAUDE.md
 .claude/
+# Python packaging
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.eggs/
+*.egg
+# Tools
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+# Virtual environments
+.venv/
+venv/
