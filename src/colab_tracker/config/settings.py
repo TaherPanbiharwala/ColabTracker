@@ -35,3 +35,9 @@ class ColabTrackerSettings(BaseModel):
     anomaly_detection: bool = True
     auto_stop_on_critical: bool = False  # auto-stop on NaN/Inf
     drive_folder: str = "ColabTracker_Results"
+
+    # Phase 3: AI patching
+    provider: Optional[str] = "auto"
+    mode: str = "notify"  # "notify" | "suggest" | "auto"
+    max_retries: int = Field(default=2, ge=0, le=5)
+    daily_cost_cap: float = Field(default=0, ge=0)  # 0 = no cap

@@ -108,6 +108,10 @@ class TelegramBot:
             self._app.add_handler(CommandHandler("metrics", self.handlers.cmd_metrics))
             self._app.add_handler(CommandHandler("chart", self.handlers.cmd_chart))
             self._app.add_handler(CommandHandler("save", self.handlers.cmd_save))
+            # Phase 3: AI patching commands
+            self._app.add_handler(CommandHandler("mode", self.handlers.cmd_mode))
+            self._app.add_handler(CommandHandler("provider", self.handlers.cmd_provider))
+            self._app.add_handler(CommandHandler("cost", self.handlers.cmd_cost))
             self._app.add_handler(CallbackQueryHandler(self.handlers.handle_callback))
             self._app.add_error_handler(_handle_bot_error)
 
@@ -119,6 +123,9 @@ class TelegramBot:
                     BotCommand("metrics", "Latest training metrics"),
                     BotCommand("chart", "Loss/accuracy chart (photo)"),
                     BotCommand("save", "Save result files to Google Drive"),
+                    BotCommand("mode", "View or change AI patching mode"),
+                    BotCommand("provider", "View or switch AI provider"),
+                    BotCommand("cost", "Show AI spending today"),
                     BotCommand("newchat", "Reset session counters"),
                     BotCommand("help", "Show all commands"),
                 ]

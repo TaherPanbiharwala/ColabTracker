@@ -47,6 +47,9 @@ class CommandHandlers:
             "/metrics — Latest training metrics\n"
             "/chart — Loss/accuracy chart (photo)\n"
             "/save — Save result files to Google Drive\n"
+            "/mode — View or change AI patching mode\n"
+            "/provider — View or switch AI provider\n"
+            "/cost — Show AI spending today\n"
             "/newchat — Reset session counters\n"
             "/help — Show this message\n\n"
             "<b>Tips:</b>\n"
@@ -120,10 +123,65 @@ class CommandHandlers:
             "/metrics — Latest training metrics (text)\n"
             "/chart — Loss/accuracy chart (sent as photo)\n"
             "/save — Zip result files and save to Google Drive\n"
+            "/mode — View or change AI patching mode\n"
+            "/provider — View or switch AI provider\n"
+            "/cost — Show AI spending today\n"
             "/newchat — Reset session counters for a fresh start\n"
             "/help — Show this help message",
             parse_mode="HTML",
         )
+
+    # ── Phase 3: AI patching commands ────────────────────────────────────────
+
+    async def cmd_mode(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """View or change patching mode."""
+        if not self._is_authorized(update):
+            return
+        args = context.args
+        if args:
+            result = self._monitor.mode_controller.set_mode(args[0])
+            await update.message.reply_text(result, parse_mode="HTML")
+        else:
+            display = self._monitor.mode_controller.get_mode_display()
+            await update.message.reply_text(display, parse_mode="HTML")
+
+    async def cmd_provider(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """View or switch AI provider."""
+        if not self._is_authorized(update):
+            return
+        args = context.args
+        if args:
+            provider_name = args[0].lower()
+            try:
+                from colab_tracker.ai.provider import create_provider
+
+                new_provider = create_provider(provider_name)
+                if new_provider.is_available():
+                    self._monitor.ai_provider = new_provider
+                    self._monitor.state.current_provider = provider_name
+                    await update.message.reply_text(
+                        f"Switched to <b>{new_provider.name}</b>",
+                        parse_mode="HTML",
+                    )
+                else:
+                    await update.message.reply_text(
+                        f"Provider '{escape(provider_name)}' not configured. "
+                        f"Add the API key to Colab Secrets.",
+                        parse_mode="HTML",
+                    )
+            except ValueError as e:
+                await update.message.reply_text(str(e), parse_mode="HTML")
+        else:
+            from colab_tracker.ai.provider import list_providers
+
+            await update.message.reply_text(list_providers(), parse_mode="HTML")
+
+    async def cmd_cost(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Show AI spending summary."""
+        if not self._is_authorized(update):
+            return
+        summary = self._monitor.mode_controller.get_cost_summary()
+        await update.message.reply_text(summary, parse_mode="HTML")
 
     # ── Phase 2: Training commands ────────────────────────────────────────────
 
@@ -291,11 +349,45 @@ class CommandHandlers:
                     self.notifier.send_message(f"❌ Save error: {escape(str(e))}")
 
         elif data == "ask_ai_anomaly":
-            await query.answer("AI analysis coming in Phase 3!")
-            self.notifier.send_message(
-                "🤖 AI anomaly analysis is planned for Phase 3. "
-                "For now, use /metrics and /chart to investigate."
-            )
+            await query.answer("Analyzing...")
+            if self._monitor is not None and self._monitor.ai_provider is not None:
+                self.notifier.send_message(
+                    "AI anomaly analysis requires an error context. "
+                    "Use /metrics and /chart to investigate."
+                )
+            else:
+                self.notifier.send_message(
+                    "AI not configured. Add a free API key to Colab Secrets."
+                )
+
+        elif data.startswith("apply:"):
+            patch_id = data.split(":", 1)[1]
+            await query.answer("Applying fix...")
+            if self._monitor is not None:
+                success = self._monitor.patch_manager.apply_patch(patch_id)
+                if success:
+                    self.notifier.send_message("Patch applied successfully! Cell rerun.")
+                else:
+                    self.notifier.send_message("Patch failed. Original code preserved.")
+
+        elif data.startswith("reject:"):
+            patch_id = data.split(":", 1)[1]
+            await query.answer("Patch rejected")
+            if self._monitor is not None:
+                self._monitor.patch_manager.reject_patch(patch_id)
+            self.notifier.send_message("Patch rejected. No changes made.")
+
+        elif data.startswith("diff:"):
+            patch_id = data.split(":", 1)[1]
+            await query.answer("Generating diff...")
+            if self._monitor is not None:
+                diff = self._monitor.patch_manager.get_diff(patch_id)
+                if diff:
+                    from colab_tracker.notifications.formatters import format_diff
+
+                    self.notifier.send_message(format_diff(diff))
+                else:
+                    self.notifier.send_message("Could not generate diff.")
 
         elif data == "gpu_screenshot":
             await query.answer("Generating GPU card...")

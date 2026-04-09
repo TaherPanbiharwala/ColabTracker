@@ -28,9 +28,11 @@ def start(
     anomaly_detection: bool = True,
     auto_stop_on_critical: bool = False,
     drive_folder: str = "ColabTracker_Results",
-    # Phase 3 params (accepted but unused until Phase 3)
-    provider: Optional[str] = None,
+    # Phase 3: AI patching
+    provider: Optional[str] = "auto",
     mode: str = "notify",
+    max_retries: int = 2,
+    daily_cost_cap: float = 0,
     **kwargs: Any,
 ) -> None:
     """
@@ -45,8 +47,10 @@ def start(
         anomaly_detection: Detect loss spikes, NaN, plateaus
         auto_stop_on_critical: Auto-stop training on NaN/Inf loss
         drive_folder: Google Drive folder name for /save results
-        provider: (Phase 3) LLM provider for AI patching
-        mode: (Phase 3) "notify" | "suggest" | "auto"
+        provider: LLM provider for AI patching ("auto", "groq", "gemini", etc.)
+        mode: "notify" | "suggest" | "auto"
+        max_retries: Max auto-fix retries per cell (0-5)
+        daily_cost_cap: Max daily AI spending in USD (0 = no cap)
     """
     global _tracker_instance
 
@@ -63,6 +67,10 @@ def start(
         anomaly_detection=anomaly_detection,
         auto_stop_on_critical=auto_stop_on_critical,
         drive_folder=drive_folder,
+        provider=provider,
+        mode=mode,
+        max_retries=max_retries,
+        daily_cost_cap=daily_cost_cap,
     )
 
     # Import here to avoid circular imports and import-time side effects

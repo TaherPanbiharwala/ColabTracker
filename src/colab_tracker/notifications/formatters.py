@@ -1,5 +1,10 @@
 import html
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
+
+if TYPE_CHECKING:
+    from colab_tracker.ai.provider import DiagnosisResult
+    from colab_tracker.control.actions import PatchRecord
+    from colab_tracker.core.classifier import ErrorClassification
 
 
 def escape(text: str) -> str:
@@ -147,6 +152,47 @@ def format_summary(summary: dict) -> str:
         for err in summary["errors"][:10]:
             lines.append(f"  Cell {err['cell']}: {escape(err['type'] or 'Unknown')}")
     return "\n".join(lines)
+
+
+def format_error_with_classification(
+    cell_index: int,
+    error_type: str,
+    error_message: str,
+    traceback_text: str,
+    classification: "ErrorClassification",
+) -> str:
+    """Format error notification with safety classification."""
+    safety_icons = {"safe": "SAFE", "unsafe": "UNSAFE", "unknown": "UNKNOWN"}
+    safety_display = safety_icons.get(classification.safety, "UNKNOWN")
+    tb_escaped = escape(truncate_traceback(traceback_text))
+
+    return (
+        f"<b>Error in cell {cell_index}</b>\n"
+        f"<b>{escape(error_type)}</b>: {escape(str(error_message)[:200])}\n"
+        f"Safety: {safety_display} — {escape(classification.description)}\n\n"
+        f"<pre>{tb_escaped}</pre>"
+    )
+
+
+def format_patch_proposal(
+    patch: "PatchRecord",
+    diagnosis: "DiagnosisResult",
+) -> str:
+    """Format a proposed fix for Telegram."""
+    provider_display = diagnosis.provider_name
+    cost_display = f" (${diagnosis.cost_usd:.4f})" if diagnosis.cost_usd > 0 else " (free)"
+
+    return (
+        f"<b>Proposed fix</b> — {escape(provider_display)}{cost_display}\n"
+        f"Confidence: <b>{diagnosis.confidence}</b>\n\n"
+        f"{escape(diagnosis.explanation)}\n\n"
+        f"<pre>{escape(diagnosis.fixed_code[:2000])}</pre>"
+    )
+
+
+def format_diff(diff_text: str) -> str:
+    """Format a unified diff for Telegram."""
+    return f"<b>Changes:</b>\n<pre>{escape(diff_text[:3000])}</pre>"
 
 
 def format_startup(gpu_name: Optional[str] = None, gpu_memory: Optional[str] = None) -> str:

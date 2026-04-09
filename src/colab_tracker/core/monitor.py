@@ -8,8 +8,11 @@ from IPython import get_ipython  # type: ignore[import]
 
 from colab_tracker.config.secrets import require_secret
 from colab_tracker.config.settings import ColabTrackerSettings
+from colab_tracker.control.actions import PatchManager
 from colab_tracker.control.interrupt import TrainingInterruptor
+from colab_tracker.control.modes import ModeController
 from colab_tracker.core.anomaly import AnomalyConfig, AnomalyDetector
+from colab_tracker.core.classifier import ErrorClassifier
 from colab_tracker.core.completion import CompletionDetector
 from colab_tracker.core.gpu import GPUMonitor, disconnect_gpu
 from colab_tracker.core.state import SharedState
@@ -18,6 +21,8 @@ from colab_tracker.notifications.bot import TelegramBot
 from colab_tracker.notifications.formatters import (
     format_completion_notification,
     format_error_notification,
+    format_error_with_classification,
+    format_patch_proposal,
     format_startup,
     format_training_complete,
 )
@@ -61,6 +66,35 @@ class ColabMonitor:
 
         # Wire training-end callback
         self.training_tracker._on_training_end = self._on_training_end
+
+        # Phase 3: AI components
+        self.mode_controller = ModeController(initial_mode=settings.mode)
+        self.classifier = ErrorClassifier()
+        self.patch_manager = PatchManager(
+            state=self.state,
+            notifier=self.notifier,
+            mode_controller=self.mode_controller,
+            max_retries=settings.max_retries,
+        )
+
+        self.ai_provider = None
+        if settings.provider and settings.provider.lower() != "none":
+            try:
+                from colab_tracker.ai.provider import create_provider
+
+                self.ai_provider = create_provider(settings.provider)
+                if self.ai_provider.is_available():
+                    self.state.ai_enabled = True
+                    self.state.current_provider = settings.provider
+                else:
+                    logger.warning(
+                        f"[ColabTracker] Provider '{settings.provider}' not configured. "
+                        f"AI patching disabled. Add the API key to Colab Secrets."
+                    )
+                    self.ai_provider = None
+            except Exception as e:
+                logger.warning(f"[ColabTracker] AI provider init failed: {e}")
+                self.ai_provider = None
 
         self.bot = TelegramBot(
             token=token,
@@ -196,29 +230,35 @@ class ColabMonitor:
         tb_offset: Any = None,
     ) -> None:
         try:
+            error_type = etype.__name__ if etype else "Unknown"
+            error_message = str(evalue)[:500] if evalue else ""
             tb_text = "".join(traceback.format_exception(etype, evalue, tb))
+
             self.state.record_cell_complete(
                 success=False,
-                error_type=etype.__name__ if etype else "Unknown",
-                error_message=str(evalue)[:500] if evalue else "",
+                error_type=error_type,
+                error_message=error_message,
             )
             completed, failed = self.state.snapshot_counts()
             cell_index = completed + failed
-            msg = format_error_notification(
-                cell_index=cell_index,
-                error_type=etype.__name__ if etype else "Unknown",
-                error_message=str(evalue),
+
+            # Phase 3: classify the error
+            classification = self.classifier.classify(
+                error_type=error_type,
+                error_message=error_message,
                 traceback_text=tb_text,
             )
-            keyboard = build_inline_keyboard(
-                [
-                    [
-                        {"text": "🔌 Disconnect GPU", "callback_data": "kill"},
-                        {"text": "📊 Summary", "callback_data": "summary"},
-                    ],
-                ]
-            )
-            self.notifier.send_message(msg, reply_markup=keyboard)
+
+            # Decide what to do based on mode
+            if not self.mode_controller.should_use_ai() or self.ai_provider is None:
+                self._send_error_notification(
+                    cell_index, error_type, str(evalue), tb_text, classification
+                )
+            elif self.mode_controller.should_auto_apply(classification.auto_fixable):
+                self._auto_fix_error(cell_index, error_type, str(evalue), tb_text, classification)
+            else:
+                self._suggest_fix(cell_index, error_type, str(evalue), tb_text, classification)
+
             self.completion_detector.cell_finished()
         except Exception as e:
             logger.warning(f"[ColabTracker] Error handler failed: {e}")
@@ -227,6 +267,163 @@ class ColabMonitor:
         with contextlib.suppress(Exception):
             shell.showtraceback((etype, evalue, tb), tb_offset=tb_offset)
         return None
+
+    def _send_error_notification(
+        self,
+        cell_index: int,
+        error_type: str,
+        error_message: str,
+        tb_text: str,
+        classification: Any,
+    ) -> None:
+        """Send error to Telegram without AI involvement."""
+        if self.mode_controller.should_use_ai():
+            # AI mode but no provider — show classification
+            msg = format_error_with_classification(
+                cell_index, error_type, error_message, tb_text, classification
+            )
+        else:
+            msg = format_error_notification(
+                cell_index=cell_index,
+                error_type=error_type,
+                error_message=error_message,
+                traceback_text=tb_text,
+            )
+        keyboard = build_inline_keyboard(
+            [
+                [
+                    {"text": "🔌 Disconnect GPU", "callback_data": "kill"},
+                    {"text": "📊 Summary", "callback_data": "summary"},
+                ],
+            ]
+        )
+        self.notifier.send_message(msg, reply_markup=keyboard)
+
+    def _suggest_fix(
+        self,
+        cell_index: int,
+        error_type: str,
+        error_message: str,
+        tb_text: str,
+        classification: Any,
+    ) -> None:
+        """Get AI fix and send to user for approval."""
+        from colab_tracker.ai.prompts import build_context_from_state
+
+        error_msg = format_error_with_classification(
+            cell_index, error_type, error_message, tb_text, classification
+        )
+        self.notifier.send_message(error_msg)
+        self.notifier.send_message("Asking AI for a fix...")
+
+        context = build_context_from_state(self.state)
+        context.update(
+            {
+                "error_type": error_type,
+                "error_message": error_message,
+                "cell_index": cell_index,
+            }
+        )
+
+        diagnosis = self.ai_provider.diagnose(
+            cell_source=self.state.current_cell_source,
+            traceback_text=tb_text,
+            context=context,
+        )
+
+        if diagnosis is None:
+            self.notifier.send_message("AI could not generate a fix for this error.")
+            return
+
+        self.mode_controller.record_cost(diagnosis.cost_usd)
+
+        patch = self.patch_manager.create_patch(
+            cell_index=cell_index,
+            original_code=self.state.current_cell_source,
+            diagnosis=diagnosis,
+        )
+
+        fix_msg = format_patch_proposal(patch, diagnosis)
+        keyboard = build_inline_keyboard(
+            [
+                [
+                    {"text": "Apply & rerun", "callback_data": f"apply:{patch.patch_id}"},
+                    {"text": "Reject", "callback_data": f"reject:{patch.patch_id}"},
+                ],
+                [
+                    {"text": "View diff", "callback_data": f"diff:{patch.patch_id}"},
+                ],
+            ]
+        )
+        self.notifier.send_message(fix_msg, reply_markup=keyboard)
+
+    def _auto_fix_error(
+        self,
+        cell_index: int,
+        error_type: str,
+        error_message: str,
+        tb_text: str,
+        classification: Any,
+    ) -> None:
+        """Automatically fix a safe error without asking the user."""
+        from colab_tracker.ai.prompts import build_context_from_state
+
+        if not self.patch_manager.can_retry(cell_index):
+            self.notifier.send_message(
+                f"Cell {cell_index} has exceeded retry limit "
+                f"({self.patch_manager.max_retries}). Skipping auto-fix."
+            )
+            self._send_error_notification(
+                cell_index, error_type, error_message, tb_text, classification
+            )
+            return
+
+        error_msg = format_error_with_classification(
+            cell_index, error_type, error_message, tb_text, classification
+        )
+        self.notifier.send_message(error_msg)
+        self.notifier.send_message(f"Auto-fixing ({classification.category})...")
+
+        context = build_context_from_state(self.state)
+        context.update(
+            {
+                "error_type": error_type,
+                "error_message": error_message,
+                "cell_index": cell_index,
+            }
+        )
+
+        diagnosis = self.ai_provider.diagnose(
+            cell_source=self.state.current_cell_source,
+            traceback_text=tb_text,
+            context=context,
+        )
+
+        if diagnosis is None:
+            self.notifier.send_message("AI could not generate a fix. Skipping.")
+            return
+
+        self.mode_controller.record_cost(diagnosis.cost_usd)
+        self.patch_manager.record_retry(cell_index)
+
+        patch = self.patch_manager.create_patch(
+            cell_index=cell_index,
+            original_code=self.state.current_cell_source,
+            diagnosis=diagnosis,
+        )
+
+        success = self.patch_manager.apply_patch(patch.patch_id)
+
+        if success:
+            self.notifier.send_message(
+                f"<b>Auto-fixed!</b> ({diagnosis.provider_name})\n"
+                f"{diagnosis.explanation}\n"
+                f"Confidence: {diagnosis.confidence}"
+            )
+        else:
+            self.notifier.send_message(
+                "Auto-fix failed. The patch did not resolve the error.\nOriginal error preserved."
+            )
 
     def _on_training_end(self, summary: dict) -> None:
         """Called when a training run finishes (from TrainingTracker)."""

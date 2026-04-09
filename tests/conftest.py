@@ -78,3 +78,24 @@ def mock_bot_start():
     """Prevent the real Telegram bot thread from starting during tests."""
     with patch("colab_tracker.core.monitor.TelegramBot.start"):
         yield
+
+
+@pytest.fixture
+def mock_llm_provider():
+    """Mock LLM provider that returns a predefined DiagnosisResult."""
+    from colab_tracker.ai.provider import DiagnosisResult
+
+    provider = MagicMock()
+    provider.name = "MockProvider"
+    provider.is_available.return_value = True
+    provider.diagnose.return_value = DiagnosisResult(
+        fixed_code="print('fixed')",
+        explanation="Fixed the code",
+        confidence="high",
+        provider_name="mock",
+        model_used="mock-model",
+        input_tokens=100,
+        output_tokens=50,
+        cost_usd=0.0,
+    )
+    return provider

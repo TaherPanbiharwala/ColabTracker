@@ -44,6 +44,10 @@ class SharedState:
         # Phase 2: Training state
         self.is_training: bool = False
 
+        # Phase 3: AI patching state
+        self.ai_enabled: bool = False
+        self.current_provider: Optional[str] = None
+
         # Keep-alive timer (set by monitor on notebook completion)
         self.keepalive_timer: Optional[threading.Timer] = None
 
