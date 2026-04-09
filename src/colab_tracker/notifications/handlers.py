@@ -28,6 +28,8 @@ class CommandHandlers:
         self.notifier = notifier
         self.authorized_chat_id = str(chat_id)
         self.settings = settings
+        # Injected by ColabMonitor.__init__ after bot construction (no circular import)
+        self._monitor: Any = None
 
     def _is_authorized(self, update: Update) -> bool:
         return str(update.effective_chat.id) == self.authorized_chat_id
@@ -38,17 +40,20 @@ class CommandHandlers:
         await update.message.reply_text(
             "Hi! I'm <b>ColabTracker</b> 🤖\n"
             "I watch your Colab notebook and ping you here.\n\n"
-            "<b>Here's what I can do:</b>\n"
-            "/status \u2014 Current state, GPU usage, elapsed time\n"
-            "/stop \u2014 Interrupt the running cell (KeyboardInterrupt)\n"
-            "/kill \u2014 Disconnect GPU immediately\n"
-            "/newchat \u2014 Reset session counters for a fresh start\n"
-            "/help \u2014 Show this message\n\n"
+            "<b>Commands:</b>\n"
+            "/status — Current state, GPU usage, elapsed time\n"
+            "/stop — Interrupt the running cell (KeyboardInterrupt)\n"
+            "/kill — Disconnect GPU immediately\n"
+            "/metrics — Latest training metrics\n"
+            "/chart — Loss/accuracy chart (photo)\n"
+            "/save — Save result files to Google Drive\n"
+            "/newchat — Reset session counters\n"
+            "/help — Show this message\n\n"
             "<b>Tips:</b>\n"
-            "\u2022 Add secrets to Colab (🔑 sidebar): <code>TELEGRAM_BOT_TOKEN</code>, "
+            "• Add secrets to Colab (🔑 sidebar): <code>TELEGRAM_BOT_TOKEN</code>, "
             "<code>TELEGRAM_CHAT_ID</code>\n"
-            "\u2022 Tap inline buttons on error/completion notifications\n"
-            "\u2022 Call <code>colab_tracker.done()</code> to signal manual completion",
+            "• Tap inline buttons on error/completion notifications\n"
+            "• Call <code>colab_tracker.done()</code> to signal manual completion",
             parse_mode="HTML",
         )
 
@@ -56,11 +61,12 @@ class CommandHandlers:
         if not self._is_authorized(update):
             return
         gpu = self.gpu_monitor.get_stats()
+        completed, failed = self.state.snapshot_counts()
         text = format_status(
-            cells_completed=self.state.cells_completed,
-            cells_failed=self.state.cells_failed,
+            cells_completed=completed,
+            cells_failed=failed,
             elapsed=self.state.elapsed_formatted(),
-            is_executing=self.state.is_executing,
+            is_executing=self.state.get_is_executing(),
             gpu_name=gpu.name if gpu else None,
             gpu_memory=gpu.memory_used_formatted if gpu else None,
             gpu_util=gpu.utilization_pct if gpu else None,
@@ -70,12 +76,12 @@ class CommandHandlers:
     async def cmd_stop(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if not self._is_authorized(update):
             return
-        if not self.state.is_executing:
+        if not self.state.get_is_executing():
             await update.message.reply_text(
                 "⚠️ No cell is currently executing.", parse_mode="HTML"
             )
             return
-        self.state.stop_requested = True
+        self.state.set_stop_requested(True)
         try:
             _thread.interrupt_main()
             await update.message.reply_text(
@@ -110,16 +116,106 @@ class CommandHandlers:
             return
         await update.message.reply_text(
             "📖 <b>ColabTracker commands</b>\n\n"
-            "/status \u2014 Current notebook state and GPU usage\n"
-            "/stop \u2014 Interrupt the currently running cell\n"
-            "/kill \u2014 Disconnect GPU immediately (saves compute units)\n"
-            "/newchat \u2014 Reset session counters for a fresh start\n"
-            "/help \u2014 Show this help message\n\n"
-            "<i>More commands coming soon: /metrics, /chart, /mode</i>",
+            "/status — Current notebook state and GPU usage\n"
+            "/stop — Interrupt the currently running cell\n"
+            "/kill — Disconnect GPU immediately (saves compute units)\n"
+            "/metrics — Latest training metrics (text)\n"
+            "/chart — Loss/accuracy chart (sent as photo)\n"
+            "/save — Zip result files and save to Google Drive\n"
+            "/newchat — Reset session counters for a fresh start\n"
+            "/help — Show this help message",
             parse_mode="HTML",
         )
 
-    async def handle_callback(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    # ── Phase 2: Training commands ────────────────────────────────────────────
+
+    async def cmd_metrics(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Send latest training metrics as text."""
+        if not self._is_authorized(update):
+            return
+        if self._monitor is None or not self._monitor.training_tracker.metrics_history:
+            await update.message.reply_text(
+                "No training metrics available yet.\n"
+                "Metrics are collected automatically when Keras/HF/Lightning training is detected, "
+                "or via <code>colab_tracker.log()</code>.",
+                parse_mode="HTML",
+            )
+            return
+        latest = self._monitor.training_tracker.get_latest()
+        if latest is None:
+            await update.message.reply_text("No metrics recorded yet.", parse_mode="HTML")
+            return
+        from colab_tracker.notifications.formatters import format_training_update
+
+        msg = format_training_update(
+            metrics=latest,
+            elapsed=self._monitor.training_tracker._training_elapsed(),
+            eta=self._monitor.training_tracker._estimate_eta(latest),
+        )
+        await update.message.reply_text(msg, parse_mode="HTML")
+
+    async def cmd_chart(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Generate and send training chart as a Telegram photo."""
+        if not self._is_authorized(update):
+            return
+        if self._monitor is None:
+            await update.message.reply_text("Tracker not active.", parse_mode="HTML")
+            return
+        history = self._monitor.training_tracker.get_history()
+        if len(history) < 2:
+            await update.message.reply_text(
+                "Not enough data for a chart yet (need 2+ epochs).", parse_mode="HTML"
+            )
+            return
+        try:
+            from colab_tracker.notifications.charts import generate_training_chart
+
+            chart_bytes = generate_training_chart(history)
+            if chart_bytes:
+                self.notifier.send_photo(chart_bytes, caption="📈 Training progress")
+            else:
+                await update.message.reply_text(
+                    "Could not generate chart. Make sure matplotlib is installed.",
+                    parse_mode="HTML",
+                )
+        except Exception as e:
+            # Never let a chart failure propagate into telegram.ext and kill
+            # the bot polling thread (CLAUDE.md never-crash rule).
+            logger.warning(f"[ColabTracker] /chart failed: {e}")
+            with contextlib.suppress(Exception):
+                await update.message.reply_text(
+                    f"❌ Chart error: {escape(str(e))}", parse_mode="HTML"
+                )
+
+    async def cmd_save(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Zip result files and save to Google Drive."""
+        if not self._is_authorized(update):
+            return
+        await update.message.reply_text(
+            "💾 Finding and zipping result files...", parse_mode="HTML"
+        )
+        try:
+            from colab_tracker.core.downloader import save_results_to_drive
+
+            save_results_to_drive(
+                self.notifier, drive_folder=self.settings.drive_folder
+            )
+        except Exception as e:
+            logger.warning(f"[ColabTracker] /save failed: {e}")
+            with contextlib.suppress(Exception):
+                self.notifier.send_message(f"❌ Save error: {escape(str(e))}")
+
+    # ── Callback query handler ────────────────────────────────────────────────
+
+    async def handle_callback(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
         query = update.callback_query
         if not self._is_authorized(update):
             await query.answer("Not authorized")
@@ -128,7 +224,6 @@ class CommandHandlers:
         data = query.data
 
         if data == "kill":
-            # Cancel any pending keepalive timer before disconnecting
             if self.state.keepalive_timer is not None:
                 self.state.keepalive_timer.cancel()
                 self.state.keepalive_timer = None
@@ -153,6 +248,92 @@ class CommandHandlers:
             await query.answer("Generating summary...")
             summary = self.state.get_summary()
             self.notifier.send_message(format_summary(summary))
+
+        elif data == "chart":
+            await query.answer("Generating chart...")
+            try:
+                if self._monitor is not None:
+                    history = self._monitor.training_tracker.get_history()
+                    from colab_tracker.notifications.charts import generate_training_chart
+
+                    chart_bytes = generate_training_chart(history)
+                    if chart_bytes:
+                        self.notifier.send_photo(
+                            chart_bytes, caption="📈 Training progress"
+                        )
+                    else:
+                        self.notifier.send_message("Not enough data for a chart yet.")
+                else:
+                    self.notifier.send_message("Tracker not active.")
+            except Exception as e:
+                logger.warning(f"[ColabTracker] chart callback failed: {e}")
+                with contextlib.suppress(Exception):
+                    self.notifier.send_message(f"❌ Chart error: {escape(str(e))}")
+
+        elif data == "stop_training":
+            await query.answer("Stopping training...")
+            if self._monitor is not None:
+                result = self._monitor.interruptor.request_stop()
+                self.notifier.send_message(f"⏹ {result}")
+            else:
+                self.state.set_stop_requested(True)
+                try:
+                    _thread.interrupt_main()
+                    self.notifier.send_message("⏹ Stop signal sent.")
+                except Exception as e:
+                    self.notifier.send_message(
+                        f"⚠️ Could not interrupt: {escape(str(e))}"
+                    )
+
+        elif data == "mute_training":
+            await query.answer("Updates muted")
+            if self._monitor is not None:
+                self._monitor.training_tracker.mute()
+            self.notifier.send_message(
+                "🔕 Training updates muted. Send /metrics for a manual check."
+            )
+
+        elif data == "continue_training":
+            await query.answer("Continuing...")
+            self.notifier.send_message("▶ Training continues.")
+
+        elif data == "save_drive":
+            await query.answer("Saving to Drive...")
+            try:
+                from colab_tracker.core.downloader import save_results_to_drive
+
+                save_results_to_drive(
+                    self.notifier, drive_folder=self.settings.drive_folder
+                )
+            except Exception as e:
+                logger.warning(f"[ColabTracker] save_drive callback failed: {e}")
+                with contextlib.suppress(Exception):
+                    self.notifier.send_message(f"❌ Save error: {escape(str(e))}")
+
+        elif data == "ask_ai_anomaly":
+            await query.answer("AI analysis coming in Phase 3!")
+            self.notifier.send_message(
+                "🤖 AI anomaly analysis is planned for Phase 3. "
+                "For now, use /metrics and /chart to investigate."
+            )
+
+        elif data == "gpu_screenshot":
+            await query.answer("Generating GPU card...")
+            try:
+                from colab_tracker.notifications.charts import generate_gpu_card
+
+                gpu = self.gpu_monitor.get_stats()
+                card = generate_gpu_card(gpu)
+                if card:
+                    self.notifier.send_photo(card, caption="🖥 GPU status")
+                else:
+                    self.notifier.send_message("Could not generate GPU card.")
+            except Exception as e:
+                logger.warning(f"[ColabTracker] gpu_screenshot callback failed: {e}")
+                with contextlib.suppress(Exception):
+                    self.notifier.send_message(
+                        f"❌ GPU card error: {escape(str(e))}"
+                    )
 
         else:
             await query.answer(f"Unknown action: {data}")

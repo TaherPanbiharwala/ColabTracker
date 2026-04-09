@@ -83,6 +83,11 @@ class GPUMonitor:
         self._thread: Optional[threading.Thread] = None
 
     def start(self) -> None:
+        # Prime latest_stats synchronously once so the first get_stats()
+        # call (often the startup notification) returns a value without
+        # waiting the full monitor interval. After this, the background
+        # thread refreshes it every `interval` seconds.
+        self.latest_stats = get_gpu_stats()
         self._thread = threading.Thread(target=self._monitor_loop, daemon=True)
         self._thread.start()
 
@@ -92,7 +97,11 @@ class GPUMonitor:
             self.state.shutdown_event.wait(timeout=self.interval)
 
     def get_stats(self) -> Optional[GPUStats]:
-        """Get most recent GPU stats (non-blocking)."""
-        if self.latest_stats is None:
-            self.latest_stats = get_gpu_stats()
+        """Get most recent GPU stats (non-blocking).
+
+        Returns ``None`` if the background monitor hasn't populated
+        ``latest_stats`` yet. We deliberately do NOT fall back to calling
+        ``get_gpu_stats()`` inline — that runs ``nvidia-smi`` with a 5s
+        timeout and can stall hot paths (Telegram handler threads).
+        """
         return self.latest_stats

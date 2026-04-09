@@ -21,7 +21,9 @@ class SharedState:
     """Thread-safe shared state for all ColabTracker components."""
 
     def __init__(self) -> None:
-        self._lock = threading.Lock()
+        # RLock because get_summary() holds the lock and calls
+        # elapsed_formatted()/elapsed_seconds() which also acquire it.
+        self._lock = threading.RLock()
 
         # Cell tracking
         self.cells_completed: int = 0
@@ -40,6 +42,9 @@ class SharedState:
 
         # Control
         self.stop_requested: bool = False
+
+        # Phase 2: Training state
+        self.is_training: bool = False
 
         # Keep-alive timer (set by monitor on notebook completion)
         self.keepalive_timer: Optional[threading.Timer] = None
@@ -78,8 +83,45 @@ class SharedState:
 
             self.is_executing = False
 
+    # ── Thread-safe accessors (Batch 1 bugfix) ───────────────────────────────
+    # These exist so background threads (Telegram bot, GPU monitor,
+    # completion detector, anomaly checker) can read/write mutable state
+    # without racing the main thread's record_cell_start/complete. Tests
+    # still use direct field access where single-threaded; production code
+    # must go through these methods.
+
+    def snapshot_counts(self) -> tuple[int, int]:
+        """Atomic read of (cells_completed, cells_failed)."""
+        with self._lock:
+            return (self.cells_completed, self.cells_failed)
+
+    def get_is_executing(self) -> bool:
+        with self._lock:
+            return self.is_executing
+
+    def set_stop_requested(self, value: bool) -> None:
+        with self._lock:
+            self.stop_requested = value
+
+    def clear_stop_requested(self) -> None:
+        with self._lock:
+            self.stop_requested = False
+
+    def is_stop_requested(self) -> bool:
+        with self._lock:
+            return self.stop_requested
+
+    def set_is_training(self, value: bool) -> None:
+        with self._lock:
+            self.is_training = value
+
+    def get_is_training(self) -> bool:
+        with self._lock:
+            return self.is_training
+
     def elapsed_seconds(self) -> float:
-        return time.time() - self.start_time
+        with self._lock:
+            return time.time() - self.start_time
 
     def elapsed_formatted(self) -> str:
         """Return elapsed time as '1h 23m 45s' string."""
@@ -116,3 +158,4 @@ class SharedState:
             self.cell_history.clear()
             self.start_time = time.time()
             self.stop_requested = False
+            self.is_training = False

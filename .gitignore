@@ -2,19 +2,14 @@
 .DS_Store
 __pycache__/
 *.pyc
-CLAUDE.md
-.claude/
-# Python packaging
-*.py[cod]
 *.egg-info/
 dist/
 build/
-.eggs/
-*.egg
-# Tools
-.mypy_cache/
-.ruff_cache/
-.pytest_cache/
-# Virtual environments
-.venv/
-venv/
+CLAUDE.md
+.claude/
+Phase1_Prompt.md
+Phase2_Prompt.md
+.playwright-mcp/
+*.png
+tests/e2e/artifacts/
+tools/.telegram_tail.session
