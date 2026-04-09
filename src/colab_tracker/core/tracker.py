@@ -103,9 +103,7 @@ class TrainingTracker:
                 try:
                     self._send_periodic_update(self.metrics_history[-1])
                 except Exception as e:
-                    logger.warning(
-                        f"[ColabTracker] Final periodic flush failed: {e}"
-                    )
+                    logger.warning(f"[ColabTracker] Final periodic flush failed: {e}")
 
             self.state.set_is_training(False)
             if self._on_training_end:
@@ -126,10 +124,12 @@ class TrainingTracker:
 
     def mute(self) -> None:
         """Mute periodic updates (user tapped 'Mute' button)."""
-        self._muted = True
+        with self._lock:
+            self._muted = True
 
     def unmute(self) -> None:
-        self._muted = False
+        with self._lock:
+            self._muted = False
 
     def _update_best(self, m: TrainingMetrics) -> None:
         if m.loss is not None and (self.best_loss is None or m.loss < self.best_loss):
@@ -142,6 +142,8 @@ class TrainingTracker:
             self.best_accuracy_epoch = m.epoch
 
     def _should_send_update(self, metrics: TrainingMetrics) -> bool:
+        # Called under self._lock from report() — no additional lock needed.
+        # mute()/unmute() acquire self._lock independently.
         if self._muted:
             return False
         now = time.time()
@@ -162,15 +164,17 @@ class TrainingTracker:
                 eta=self._estimate_eta(metrics),
                 gpu_stats=None,
             )
-            keyboard = build_inline_keyboard([
+            keyboard = build_inline_keyboard(
                 [
-                    {"text": "📈 Chart", "callback_data": "chart"},
-                    {"text": "⏹ Stop training", "callback_data": "stop_training"},
-                ],
-                [
-                    {"text": "🔕 Mute updates", "callback_data": "mute_training"},
-                ],
-            ])
+                    [
+                        {"text": "📈 Chart", "callback_data": "chart"},
+                        {"text": "⏹ Stop training", "callback_data": "stop_training"},
+                    ],
+                    [
+                        {"text": "🔕 Mute updates", "callback_data": "mute_training"},
+                    ],
+                ]
+            )
             self.notifier.send_message(msg, reply_markup=keyboard, silent=True)
             self._last_update_sent = time.time()
             self._epochs_since_last_update = 0
@@ -183,15 +187,17 @@ class TrainingTracker:
             from colab_tracker.notifications.notify import build_inline_keyboard
 
             msg = format_anomaly_alert(anomaly)
-            keyboard = build_inline_keyboard([
+            keyboard = build_inline_keyboard(
                 [
-                    {"text": "⏹ Stop training", "callback_data": "stop_training"},
-                    {"text": "▶ Continue", "callback_data": "continue_training"},
-                ],
-                [
-                    {"text": "🤖 Ask AI", "callback_data": "ask_ai_anomaly"},
-                ],
-            ])
+                    [
+                        {"text": "⏹ Stop training", "callback_data": "stop_training"},
+                        {"text": "▶ Continue", "callback_data": "continue_training"},
+                    ],
+                    [
+                        {"text": "🤖 Ask AI", "callback_data": "ask_ai_anomaly"},
+                    ],
+                ]
+            )
             self.notifier.send_message(msg, reply_markup=keyboard)
         except Exception as e:
             logger.warning(f"[ColabTracker] Anomaly alert failed: {e}")
@@ -241,9 +247,7 @@ class TrainingTracker:
         return {
             "total_epochs": len(self.metrics_history),
             "final_loss": self.metrics_history[-1].loss if self.metrics_history else None,
-            "final_accuracy": (
-                self.metrics_history[-1].accuracy if self.metrics_history else None
-            ),
+            "final_accuracy": (self.metrics_history[-1].accuracy if self.metrics_history else None),
             "best_loss": self.best_loss,
             "best_loss_epoch": self.best_loss_epoch,
             "best_accuracy": self.best_accuracy,

@@ -1,5 +1,6 @@
-import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
 
 from colab_tracker.config.settings import ColabTrackerSettings
 from colab_tracker.core.state import SharedState

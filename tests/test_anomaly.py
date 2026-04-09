@@ -1,7 +1,5 @@
 """Tests for AnomalyDetector."""
 
-import math
-from unittest.mock import MagicMock
 
 import pytest
 

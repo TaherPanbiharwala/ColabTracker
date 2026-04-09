@@ -1,5 +1,6 @@
-import pytest
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 from colab_tracker.config.settings import ColabTrackerSettings
 from colab_tracker.core.monitor import ColabMonitor

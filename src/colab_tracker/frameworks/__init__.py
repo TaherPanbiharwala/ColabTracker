@@ -32,6 +32,7 @@ def detect_framework() -> Optional[str]:
     if "transformers" in sys.modules:
         try:
             from transformers import Trainer  # type: ignore[import]  # noqa: F401
+
             return "huggingface"
         except ImportError:
             pass
@@ -70,15 +71,19 @@ def install_hooks(tracker: Any, framework: Optional[str] = None) -> Optional[str
         try:
             if framework == "keras":
                 from colab_tracker.frameworks.keras_hook import install_keras_hook
+
                 install_keras_hook(tracker)
             elif framework == "huggingface":
                 from colab_tracker.frameworks.hf_hook import install_hf_hook
+
                 install_hf_hook(tracker)
             elif framework == "lightning":
                 from colab_tracker.frameworks.lightning_hook import install_lightning_hook
+
                 install_lightning_hook(tracker)
             elif framework == "pytorch":
                 from colab_tracker.frameworks.pytorch_hook import install_pytorch_hook
+
                 install_pytorch_hook(tracker)
             else:
                 logger.warning(f"[ColabTracker] Unknown framework: {framework}")

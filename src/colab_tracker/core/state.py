@@ -37,8 +37,6 @@ class SharedState:
 
         # Session
         self.start_time: float = time.time()
-        self.is_active: bool = True
-        self.is_complete: bool = False
 
         # Control
         self.stop_requested: bool = False

@@ -16,6 +16,7 @@ def generate_training_chart(metrics_history: list) -> Optional[bytes]:
 
     try:
         import matplotlib
+
         matplotlib.use("Agg")  # non-interactive backend — MUST be before pyplot import
         import matplotlib.pyplot as plt
     except ImportError:
@@ -56,9 +57,7 @@ def generate_training_chart(metrics_history: list) -> Optional[bytes]:
             valid_vl = [(e, v) for e, v in zip(epochs, val_losses) if v is not None]
             if valid_vl:
                 e_vals, v_vals = zip(*valid_vl)
-                ax.plot(
-                    e_vals, v_vals, "r--s", markersize=3, linewidth=1.5, label="Val loss"
-                )
+                ax.plot(e_vals, v_vals, "r--s", markersize=3, linewidth=1.5, label="Val loss")
 
         ax.set_xlabel("Epoch")
         ax.set_ylabel("Loss")
@@ -75,9 +74,7 @@ def generate_training_chart(metrics_history: list) -> Optional[bytes]:
                 # Convert 0–1 range to percentage
                 if all(v <= 1.0 for v in a_vals):
                     a_vals = [v * 100 for v in a_vals]
-                ax2.plot(
-                    e_vals, a_vals, "g-o", markersize=3, linewidth=1.5, label="Accuracy"
-                )
+                ax2.plot(e_vals, a_vals, "g-o", markersize=3, linewidth=1.5, label="Accuracy")
             ax2.set_xlabel("Epoch")
             ax2.set_ylabel("Accuracy (%)")
             ax2.set_title("Accuracy")
@@ -89,8 +86,12 @@ def generate_training_chart(metrics_history: list) -> Optional[bytes]:
 
         buf = io.BytesIO()
         fig.savefig(
-            buf, format="png", dpi=120, bbox_inches="tight",
-            facecolor="white", edgecolor="none",
+            buf,
+            format="png",
+            dpi=120,
+            bbox_inches="tight",
+            facecolor="white",
+            edgecolor="none",
         )
         buf.seek(0)
         return buf.getvalue()
@@ -116,6 +117,7 @@ def generate_gpu_card(gpu_stats: Any) -> Optional[bytes]:
 
     try:
         import matplotlib
+
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
     except ImportError:
@@ -138,16 +140,12 @@ def generate_gpu_card(gpu_stats: Any) -> Optional[bytes]:
         mem_pct = gpu_stats.memory_pct / 100
         ax.barh(2.5, mem_pct * 6, height=0.4, left=2.0, color="#4A90D9", alpha=0.8)
         ax.barh(2.5, 6, height=0.4, left=2.0, color="#E0E0E0", alpha=0.3)
-        ax.text(
-            8.2, 2.5, gpu_stats.memory_used_formatted, fontsize=9, va="center"
-        )
+        ax.text(8.2, 2.5, gpu_stats.memory_used_formatted, fontsize=9, va="center")
 
         # Utilization bar
         ax.text(0.2, 1.5, "Utilization:", fontsize=10, va="center")
         util_pct = gpu_stats.utilization_pct / 100
-        color = (
-            "#4CAF50" if util_pct < 0.8 else "#FF9800" if util_pct < 0.95 else "#F44336"
-        )
+        color = "#4CAF50" if util_pct < 0.8 else "#FF9800" if util_pct < 0.95 else "#F44336"
         ax.barh(1.5, util_pct * 6, height=0.4, left=2.0, color=color, alpha=0.8)
         ax.barh(1.5, 6, height=0.4, left=2.0, color="#E0E0E0", alpha=0.3)
         ax.text(8.2, 1.5, f"{gpu_stats.utilization_pct}%", fontsize=9, va="center")
@@ -155,8 +153,12 @@ def generate_gpu_card(gpu_stats: Any) -> Optional[bytes]:
         plt.tight_layout()
         buf = io.BytesIO()
         fig.savefig(
-            buf, format="png", dpi=120, bbox_inches="tight",
-            facecolor="white", edgecolor="none",
+            buf,
+            format="png",
+            dpi=120,
+            bbox_inches="tight",
+            facecolor="white",
+            edgecolor="none",
         )
         buf.seek(0)
         return buf.getvalue()

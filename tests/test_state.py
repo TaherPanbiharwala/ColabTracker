@@ -8,7 +8,6 @@ class TestSharedState:
         state = SharedState()
         assert state.cells_completed == 0
         assert state.cells_failed == 0
-        assert state.is_active is True
         assert state.stop_requested is False
 
     def test_record_successful_cell(self):

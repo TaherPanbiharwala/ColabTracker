@@ -12,8 +12,19 @@ logger = logging.getLogger("colab_tracker")
 # "No output files found" error message can't drift out of sync with the
 # actual patterns being searched.
 DEFAULT_OUTPUT_EXTENSIONS = (
-    "pt", "pth", "h5", "keras", "pkl", "csv", "json",
-    "npy", "safetensors", "onnx", "bin", "yaml", "yml",
+    "pt",
+    "pth",
+    "h5",
+    "keras",
+    "pkl",
+    "csv",
+    "json",
+    "npy",
+    "safetensors",
+    "onnx",
+    "bin",
+    "yaml",
+    "yml",
 )
 
 DEFAULT_OUTPUT_PATTERNS = [
@@ -40,9 +51,7 @@ def find_result_files(patterns: Optional[list[str]] = None) -> list[str]:
 def _ensure_drive_mounted() -> bool:
     """Mount Google Drive if not already mounted. Returns True if mounted."""
     drive_root = "/content/drive"
-    if os.path.ismount(drive_root) or os.path.exists(
-        os.path.join(drive_root, "MyDrive")
-    ):
+    if os.path.ismount(drive_root) or os.path.exists(os.path.join(drive_root, "MyDrive")):
         return True
     try:
         from google.colab import drive  # type: ignore[import]
@@ -130,9 +139,9 @@ def save_results_to_drive(
 
         # Format size
         if total_size > 1024 * 1024 * 1024:
-            size_str = f"{total_size / (1024 ** 3):.1f} GB"
+            size_str = f"{total_size / (1024**3):.1f} GB"
         elif total_size > 1024 * 1024:
-            size_str = f"{total_size / (1024 ** 2):.1f} MB"
+            size_str = f"{total_size / (1024**2):.1f} MB"
         else:
             size_str = f"{total_size / 1024:.0f} KB"
 

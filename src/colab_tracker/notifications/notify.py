@@ -62,17 +62,6 @@ class TelegramNotifier:
             logger.warning(f"[ColabTracker] Telegram photo send failed: {e}")
             return False
 
-    def answer_callback(self, callback_query_id: str, text: str = "") -> bool:
-        try:
-            resp = self._client.post(
-                f"{self.base_url}/answerCallbackQuery",
-                json={"callback_query_id": callback_query_id, "text": text},
-            )
-            return resp.status_code == 200
-        except Exception as e:
-            logger.warning(f"[ColabTracker] Callback answer failed: {e}")
-            return False
-
     def close(self) -> None:
         self._client.close()
 

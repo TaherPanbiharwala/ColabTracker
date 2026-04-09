@@ -1,7 +1,7 @@
 """Tests for TrainingTracker."""
 
 import time
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -86,12 +86,11 @@ class TestUpdateBest:
 
 
 class TestShouldSendUpdate:
-    def test_false_initially(self, tracker):
-        # Epoch count starts at 0, no time has passed
+    def test_true_on_first_call(self, tracker):
+        # _last_update_sent starts at 0, so (now - 0) always exceeds
+        # the time interval — first update should always be sent.
         m = TrainingMetrics(epoch=1, loss=0.5)
-        # Force: _last_update_sent is 0, time interval is 10 minutes
-        # So time_due should be True after a long enough gap from t=0
-        assert tracker._should_send_update(m) in (True, False)  # either is valid
+        assert tracker._should_send_update(m) is True
 
     def test_epoch_interval_triggers(self, tracker, settings):
         settings.metrics_interval = 3

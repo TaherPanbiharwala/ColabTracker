@@ -2,7 +2,7 @@
 
 import os
 import zipfile
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -141,7 +141,6 @@ class TestSaveResultsToDrive:
         assert notifier.send_message.called
 
     def test_handles_duplicate_filenames(self, notifier, tmp_path):
-        from colab_tracker.core.downloader import save_results_to_drive
 
         # Two files with same basename
         dir_a = tmp_path / "a"

@@ -1,6 +1,5 @@
 """Tests for TrainingInterruptor."""
 
-import threading
 from unittest.mock import MagicMock, patch
 
 import pytest

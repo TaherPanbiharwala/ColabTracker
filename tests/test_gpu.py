@@ -1,8 +1,6 @@
 import subprocess
 from unittest.mock import MagicMock, patch
 
-import pytest
-
 from colab_tracker.core.gpu import GPUStats, disconnect_gpu, get_gpu_stats
 
 
@@ -84,8 +82,7 @@ class TestDisconnectGpu:
         with patch.dict(
             "sys.modules",
             {"google": MagicMock(), "google.colab": mock_colab},
-        ):
-            with patch("colab_tracker.core.gpu.disconnect_gpu") as mock_disconnect:
-                mock_disconnect.return_value = True
-                result = mock_disconnect()
-                assert result is True
+        ), patch("colab_tracker.core.gpu.disconnect_gpu") as mock_disconnect:
+            mock_disconnect.return_value = True
+            result = mock_disconnect()
+            assert result is True

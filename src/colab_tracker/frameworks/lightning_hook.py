@@ -40,9 +40,7 @@ def install_lightning_hook(tracker: Any) -> None:
     original_fit = lightning.Trainer.fit
 
     class _ColabTrackerLightningCallback(lightning.Callback):
-        def on_train_epoch_end(
-            self, trainer: Any, pl_module: Any
-        ) -> None:
+        def on_train_epoch_end(self, trainer: Any, pl_module: Any) -> None:
             logs = trainer.logged_metrics
             tracker.report(
                 TrainingMetrics(

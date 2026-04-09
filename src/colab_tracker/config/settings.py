@@ -30,7 +30,7 @@ class ColabTrackerSettings(BaseModel):
     debug: bool = False
 
     # Phase 2: Training metrics
-    metrics_interval: int = Field(default=5, ge=1, le=100)       # send update every N epochs
+    metrics_interval: int = Field(default=5, ge=1, le=100)  # send update every N epochs
     metrics_time_interval: int = Field(default=10, ge=1, le=120)  # or every N minutes
     anomaly_detection: bool = True
     auto_stop_on_critical: bool = False  # auto-stop on NaN/Inf

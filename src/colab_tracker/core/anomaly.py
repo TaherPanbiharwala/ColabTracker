@@ -28,13 +28,13 @@ class Anomaly:
 class AnomalyConfig:
     """All thresholds are user-configurable via settings."""
 
-    loss_spike_factor: float = 5.0        # alert if loss > N * rolling_avg
-    loss_rolling_window: int = 5          # rolling average window size
-    plateau_epochs: int = 10              # epochs without improvement
-    plateau_threshold: float = 0.001      # minimum relative improvement
-    accuracy_drop_pct: float = 5.0        # alert if accuracy drops > N points
-    stall_minutes: float = 5.0            # alert if no metrics for N minutes
-    nan_auto_stop: bool = False           # auto-stop on NaN (user opt-in)
+    loss_spike_factor: float = 5.0  # alert if loss > N * rolling_avg
+    loss_rolling_window: int = 5  # rolling average window size
+    plateau_epochs: int = 10  # epochs without improvement
+    plateau_threshold: float = 0.001  # minimum relative improvement
+    accuracy_drop_pct: float = 5.0  # alert if accuracy drops > N points
+    stall_minutes: float = 5.0  # alert if no metrics for N minutes
+    nan_auto_stop: bool = False  # auto-stop on NaN (user opt-in)
 
 
 class AnomalyDetector:
@@ -106,15 +106,14 @@ class AnomalyDetector:
         losses = [
             m.loss
             for m in history
-            if getattr(m, "loss", None) is not None
-            and math.isfinite(m.loss)  # type: ignore[arg-type]
+            if getattr(m, "loss", None) is not None and math.isfinite(m.loss)  # type: ignore[arg-type]
         ]
         if len(losses) < self.config.loss_rolling_window + 1:
             return None
 
         current_loss = losses[-1]
         # Exclude current value from rolling average (prevents spike inflating its own avg)
-        window = losses[-(self.config.loss_rolling_window + 1):-1]
+        window = losses[-(self.config.loss_rolling_window + 1) : -1]
         rolling_avg = sum(window) / len(window)
 
         if rolling_avg > 0 and current_loss > rolling_avg * self.config.loss_spike_factor:
@@ -134,15 +133,14 @@ class AnomalyDetector:
             )
         return None
 
-    def _check_accuracy_drop(
-        self, history: list, epoch: Optional[int]
-    ) -> Optional[Anomaly]:
+    def _check_accuracy_drop(self, history: list, epoch: Optional[int]) -> Optional[Anomaly]:
         """WARNING: accuracy dropped significantly."""
         accs = [
             (m.epoch, m.accuracy)
             for m in history
             if getattr(m, "accuracy", None) is not None
             and m.epoch is not None
+            and math.isfinite(m.accuracy)
         ]
         if len(accs) < 2:
             return None
@@ -166,8 +164,7 @@ class AnomalyDetector:
                 severity=Severity.WARNING,
                 title=f"Accuracy dropped {drop:.1f}%",
                 description=(
-                    f"Accuracy fell from {prev_acc:.1f}% to {curr_acc:.1f}% "
-                    f"at epoch {epoch}."
+                    f"Accuracy fell from {prev_acc:.1f}% to {curr_acc:.1f}% at epoch {epoch}."
                 ),
                 metric_name="accuracy",
                 current_value=curr_acc,
@@ -181,13 +178,12 @@ class AnomalyDetector:
         losses = [
             m.loss
             for m in history
-            if getattr(m, "loss", None) is not None
-            and math.isfinite(m.loss)  # type: ignore[arg-type]
+            if getattr(m, "loss", None) is not None and math.isfinite(m.loss)  # type: ignore[arg-type]
         ]
         if len(losses) < self.config.plateau_epochs:
             return None
 
-        recent = losses[-self.config.plateau_epochs:]
+        recent = losses[-self.config.plateau_epochs :]
         best_recent = min(recent)
         oldest_recent = recent[0]
 

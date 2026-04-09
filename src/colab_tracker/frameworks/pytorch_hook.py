@@ -38,7 +38,7 @@ class _TeeWriter:
         self._buffer = ""
 
     def write(self, text: str) -> int:
-        self._original.write(text)
+        n = self._original.write(text)
         # Buffer until newline for line-by-line parsing
         self._buffer += text
         while "\n" in self._buffer:
@@ -46,7 +46,7 @@ class _TeeWriter:
             if line.strip():
                 with contextlib.suppress(Exception):
                     self._callback(line)
-        return len(text)
+        return n
 
     def flush(self) -> None:
         self._original.flush()
@@ -114,9 +114,7 @@ class StdoutMetricParser:
                 loss = float(g[2]) if g[2] else None
                 acc = float(g[3]) if g[3] else None
                 if loss is not None:
-                    return TrainingMetrics(
-                        epoch=epoch, total_epochs=total, loss=loss, accuracy=acc
-                    )
+                    return TrainingMetrics(epoch=epoch, total_epochs=total, loss=loss, accuracy=acc)
             except (ValueError, TypeError):
                 pass
 

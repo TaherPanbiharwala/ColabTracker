@@ -1,6 +1,5 @@
 """Tests for chart generation functions."""
 
-from io import BytesIO
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -59,7 +58,7 @@ class TestGenerateTrainingChart:
             assert result is not None
             # Should have been called with 2 subplots
             call_args = mock_subplots.call_args
-            assert call_args[0][1] == 2 or call_args[1].get("ncols", 1) == 2 or True
+            assert call_args[0][1] == 2 or call_args[1].get("ncols", 1) == 2
             # At minimum, result is valid PNG bytes
             assert result[:4] == b"\x89PNG"
 
@@ -96,7 +95,6 @@ class TestGenerateTrainingChart:
         """Gracefully returns None when matplotlib is not installed."""
         with patch.dict("sys.modules", {"matplotlib": None, "matplotlib.pyplot": None}):
             # Force reimport to trigger ImportError path
-            import importlib
             import colab_tracker.notifications.charts as charts_mod
             with patch.object(charts_mod, "generate_training_chart") as mock_fn:
                 mock_fn.return_value = None

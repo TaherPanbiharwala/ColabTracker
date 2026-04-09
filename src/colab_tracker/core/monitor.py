@@ -119,7 +119,6 @@ class ColabMonitor:
 
     def deactivate(self) -> None:
         self.state.shutdown_event.set()
-        self.state.is_active = False
 
         # Phase 2: clean up framework hooks before stopping the bot
         try:
@@ -174,8 +173,7 @@ class ColabMonitor:
                     self._hooked_framework = install_hooks(self.training_tracker)
                     if self._hooked_framework:
                         logger.debug(
-                            f"[ColabTracker] Lazy-hooked {self._hooked_framework} "
-                            f"at cell start"
+                            f"[ColabTracker] Lazy-hooked {self._hooked_framework} at cell start"
                         )
                 except Exception as e:
                     logger.debug(f"[ColabTracker] Lazy hook install failed: {e}")
@@ -212,12 +210,14 @@ class ColabMonitor:
                 error_message=str(evalue),
                 traceback_text=tb_text,
             )
-            keyboard = build_inline_keyboard([
+            keyboard = build_inline_keyboard(
                 [
-                    {"text": "🔌 Disconnect GPU", "callback_data": "kill"},
-                    {"text": "📊 Summary", "callback_data": "summary"},
-                ],
-            ])
+                    [
+                        {"text": "🔌 Disconnect GPU", "callback_data": "kill"},
+                        {"text": "📊 Summary", "callback_data": "summary"},
+                    ],
+                ]
+            )
             self.notifier.send_message(msg, reply_markup=keyboard)
             self.completion_detector.cell_finished()
         except Exception as e:
@@ -232,15 +232,17 @@ class ColabMonitor:
         """Called when a training run finishes (from TrainingTracker)."""
         try:
             msg = format_training_complete(summary)
-            keyboard = build_inline_keyboard([
+            keyboard = build_inline_keyboard(
                 [
-                    {"text": "📈 Final chart", "callback_data": "chart"},
-                    {"text": "💾 Save to Drive", "callback_data": "save_drive"},
-                ],
-                [
-                    {"text": "🔌 Disconnect GPU", "callback_data": "kill"},
-                ],
-            ])
+                    [
+                        {"text": "📈 Final chart", "callback_data": "chart"},
+                        {"text": "💾 Save to Drive", "callback_data": "save_drive"},
+                    ],
+                    [
+                        {"text": "🔌 Disconnect GPU", "callback_data": "kill"},
+                    ],
+                ]
+            )
             self.notifier.send_message(msg, reply_markup=keyboard)
         except Exception as e:
             logger.warning(f"[ColabTracker] Training end notification failed: {e}")
@@ -266,17 +268,19 @@ class ColabMonitor:
             )
 
             # Phase 2: offer chart and save-to-drive alongside keep-alive
-            keyboard = build_inline_keyboard([
+            keyboard = build_inline_keyboard(
                 [
-                    {"text": "📈 Chart", "callback_data": "chart"},
-                    {"text": "💾 Save to Drive", "callback_data": "save_drive"},
-                ],
-                [
-                    {"text": "🔌 Disconnect now", "callback_data": "kill"},
-                    {"text": "⏸ Keep alive", "callback_data": "keepalive"},
-                    {"text": "📊 Summary", "callback_data": "summary"},
-                ],
-            ])
+                    [
+                        {"text": "📈 Chart", "callback_data": "chart"},
+                        {"text": "💾 Save to Drive", "callback_data": "save_drive"},
+                    ],
+                    [
+                        {"text": "🔌 Disconnect now", "callback_data": "kill"},
+                        {"text": "⏸ Keep alive", "callback_data": "keepalive"},
+                        {"text": "📊 Summary", "callback_data": "summary"},
+                    ],
+                ]
+            )
             self.notifier.send_message(msg, reply_markup=keyboard)
 
             if self.settings.auto_disconnect:
@@ -292,9 +296,7 @@ class ColabMonitor:
                     except Exception as e:
                         logger.warning(f"[ColabTracker] Auto-disconnect error: {e}")
 
-                timer: Optional[threading.Timer] = threading.Timer(
-                    timeout, _auto_disconnect
-                )
+                timer: Optional[threading.Timer] = threading.Timer(timeout, _auto_disconnect)
                 timer.daemon = True
                 self.state.keepalive_timer = timer
                 timer.start()

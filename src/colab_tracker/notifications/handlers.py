@@ -77,9 +77,7 @@ class CommandHandlers:
         if not self._is_authorized(update):
             return
         if not self.state.get_is_executing():
-            await update.message.reply_text(
-                "⚠️ No cell is currently executing.", parse_mode="HTML"
-            )
+            await update.message.reply_text("⚠️ No cell is currently executing.", parse_mode="HTML")
             return
         self.state.set_stop_requested(True)
         try:
@@ -129,9 +127,7 @@ class CommandHandlers:
 
     # ── Phase 2: Training commands ────────────────────────────────────────────
 
-    async def cmd_metrics(
-        self, update: Update, context: ContextTypes.DEFAULT_TYPE
-    ) -> None:
+    async def cmd_metrics(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Send latest training metrics as text."""
         if not self._is_authorized(update):
             return
@@ -156,9 +152,7 @@ class CommandHandlers:
         )
         await update.message.reply_text(msg, parse_mode="HTML")
 
-    async def cmd_chart(
-        self, update: Update, context: ContextTypes.DEFAULT_TYPE
-    ) -> None:
+    async def cmd_chart(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Generate and send training chart as a Telegram photo."""
         if not self._is_authorized(update):
             return
@@ -191,21 +185,15 @@ class CommandHandlers:
                     f"❌ Chart error: {escape(str(e))}", parse_mode="HTML"
                 )
 
-    async def cmd_save(
-        self, update: Update, context: ContextTypes.DEFAULT_TYPE
-    ) -> None:
+    async def cmd_save(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Zip result files and save to Google Drive."""
         if not self._is_authorized(update):
             return
-        await update.message.reply_text(
-            "💾 Finding and zipping result files...", parse_mode="HTML"
-        )
+        await update.message.reply_text("💾 Finding and zipping result files...", parse_mode="HTML")
         try:
             from colab_tracker.core.downloader import save_results_to_drive
 
-            save_results_to_drive(
-                self.notifier, drive_folder=self.settings.drive_folder
-            )
+            save_results_to_drive(self.notifier, drive_folder=self.settings.drive_folder)
         except Exception as e:
             logger.warning(f"[ColabTracker] /save failed: {e}")
             with contextlib.suppress(Exception):
@@ -213,9 +201,7 @@ class CommandHandlers:
 
     # ── Callback query handler ────────────────────────────────────────────────
 
-    async def handle_callback(
-        self, update: Update, context: ContextTypes.DEFAULT_TYPE
-    ) -> None:
+    async def handle_callback(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         query = update.callback_query
         if not self._is_authorized(update):
             await query.answer("Not authorized")
@@ -258,9 +244,7 @@ class CommandHandlers:
 
                     chart_bytes = generate_training_chart(history)
                     if chart_bytes:
-                        self.notifier.send_photo(
-                            chart_bytes, caption="📈 Training progress"
-                        )
+                        self.notifier.send_photo(chart_bytes, caption="📈 Training progress")
                     else:
                         self.notifier.send_message("Not enough data for a chart yet.")
                 else:
@@ -281,9 +265,7 @@ class CommandHandlers:
                     _thread.interrupt_main()
                     self.notifier.send_message("⏹ Stop signal sent.")
                 except Exception as e:
-                    self.notifier.send_message(
-                        f"⚠️ Could not interrupt: {escape(str(e))}"
-                    )
+                    self.notifier.send_message(f"⚠️ Could not interrupt: {escape(str(e))}")
 
         elif data == "mute_training":
             await query.answer("Updates muted")
@@ -302,9 +284,7 @@ class CommandHandlers:
             try:
                 from colab_tracker.core.downloader import save_results_to_drive
 
-                save_results_to_drive(
-                    self.notifier, drive_folder=self.settings.drive_folder
-                )
+                save_results_to_drive(self.notifier, drive_folder=self.settings.drive_folder)
             except Exception as e:
                 logger.warning(f"[ColabTracker] save_drive callback failed: {e}")
                 with contextlib.suppress(Exception):
@@ -331,9 +311,7 @@ class CommandHandlers:
             except Exception as e:
                 logger.warning(f"[ColabTracker] gpu_screenshot callback failed: {e}")
                 with contextlib.suppress(Exception):
-                    self.notifier.send_message(
-                        f"❌ GPU card error: {escape(str(e))}"
-                    )
+                    self.notifier.send_message(f"❌ GPU card error: {escape(str(e))}")
 
         else:
             await query.answer(f"Unknown action: {data}")

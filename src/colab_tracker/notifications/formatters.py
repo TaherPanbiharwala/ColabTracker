@@ -7,14 +7,6 @@ def escape(text: str) -> str:
     return html.escape(str(text), quote=True)
 
 
-def code_block(text: str) -> str:
-    return f"<pre>{escape(text)}</pre>"
-
-
-def bold(text: str) -> str:
-    return f"<b>{escape(text)}</b>"
-
-
 def truncate_traceback(tb_text: str, max_length: int = 2500) -> str:
     """Truncate keeping first and last portions. Preserves error type at end."""
     if len(tb_text) <= max_length:
@@ -200,9 +192,7 @@ def format_training_update(
         metric_parts.append(f"Acc: {acc:.1f}%")
     if metrics.val_accuracy is not None:
         val_acc = (
-            metrics.val_accuracy * 100
-            if metrics.val_accuracy <= 1.0
-            else metrics.val_accuracy
+            metrics.val_accuracy * 100 if metrics.val_accuracy <= 1.0 else metrics.val_accuracy
         )
         metric_parts.append(f"Val Acc: {val_acc:.1f}%")
     if metric_parts:
@@ -218,8 +208,7 @@ def format_training_update(
         # would otherwise break Telegram's HTML parser. utilization_pct is
         # an int, no escaping needed.
         lines.append(
-            f"GPU: {escape(gpu_stats.memory_used_formatted)} | "
-            f"{gpu_stats.utilization_pct}% util"
+            f"GPU: {escape(gpu_stats.memory_used_formatted)} | {gpu_stats.utilization_pct}% util"
         )
 
     return "\n".join(lines)
@@ -229,10 +218,7 @@ def format_anomaly_alert(anomaly: Any) -> str:
     """Format an anomaly detection alert."""
     severity_emoji = {"critical": "🔴", "warning": "⚠️", "info": "ℹ️"}
     emoji = severity_emoji.get(anomaly.severity.value, "⚠️")
-    return (
-        f"{emoji} <b>{escape(anomaly.title)}</b>\n\n"
-        f"{escape(anomaly.description)}"
-    )
+    return f"{emoji} <b>{escape(anomaly.title)}</b>\n\n{escape(anomaly.description)}"
 
 
 def format_training_complete(summary: dict) -> str:

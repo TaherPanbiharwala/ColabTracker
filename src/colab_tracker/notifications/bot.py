@@ -68,9 +68,7 @@ class TelegramBot:
         )
 
     def start(self) -> None:
-        self._thread = threading.Thread(
-            target=self._run, daemon=True, name="colab-tracker-bot"
-        )
+        self._thread = threading.Thread(target=self._run, daemon=True, name="colab-tracker-bot")
         self._thread.start()
 
     def _run(self) -> None:
@@ -90,9 +88,7 @@ class TelegramBot:
                 for task in pending:
                     task.cancel()
                 if pending:
-                    loop.run_until_complete(
-                        asyncio.gather(*pending, return_exceptions=True)
-                    )
+                    loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
             except Exception:
                 pass
             with contextlib.suppress(Exception):
@@ -115,16 +111,18 @@ class TelegramBot:
             self._app.add_handler(CallbackQueryHandler(self.handlers.handle_callback))
             self._app.add_error_handler(_handle_bot_error)
 
-            await self._app.bot.set_my_commands([
-                BotCommand("status", "Current notebook state and GPU usage"),
-                BotCommand("stop", "Interrupt current cell execution"),
-                BotCommand("kill", "Disconnect GPU immediately"),
-                BotCommand("metrics", "Latest training metrics"),
-                BotCommand("chart", "Loss/accuracy chart (photo)"),
-                BotCommand("save", "Save result files to Google Drive"),
-                BotCommand("newchat", "Reset session counters"),
-                BotCommand("help", "Show all commands"),
-            ])
+            await self._app.bot.set_my_commands(
+                [
+                    BotCommand("status", "Current notebook state and GPU usage"),
+                    BotCommand("stop", "Interrupt current cell execution"),
+                    BotCommand("kill", "Disconnect GPU immediately"),
+                    BotCommand("metrics", "Latest training metrics"),
+                    BotCommand("chart", "Loss/accuracy chart (photo)"),
+                    BotCommand("save", "Save result files to Google Drive"),
+                    BotCommand("newchat", "Reset session counters"),
+                    BotCommand("help", "Show all commands"),
+                ]
+            )
 
             async with self._app:
                 await self._app.start()

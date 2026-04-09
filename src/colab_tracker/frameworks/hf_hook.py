@@ -40,9 +40,7 @@ def install_hf_hook(tracker: Any) -> None:
             tracker.report(
                 TrainingMetrics(
                     epoch=int(state.epoch) if state.epoch else None,
-                    total_epochs=(
-                        int(args.num_train_epochs) if args.num_train_epochs else None
-                    ),
+                    total_epochs=(int(args.num_train_epochs) if args.num_train_epochs else None),
                     step=state.global_step,
                     total_steps=state.max_steps,
                     loss=logs.get("loss"),
@@ -74,9 +72,7 @@ def install_hf_hook(tracker: Any) -> None:
                     TrainingMetrics(
                         epoch=int(state.epoch) if state.epoch else None,
                         total_epochs=(
-                            int(args.num_train_epochs)
-                            if args.num_train_epochs
-                            else None
+                            int(args.num_train_epochs) if args.num_train_epochs else None
                         ),
                         step=state.global_step,
                         val_loss=metrics.get("eval_loss"),
@@ -86,8 +82,7 @@ def install_hf_hook(tracker: Any) -> None:
 
     def patched_train(self: Any, *args: Any, **kwargs: Any) -> Any:
         if not any(
-            isinstance(cb, _ColabTrackerHFCallback)
-            for cb in self.callback_handler.callbacks
+            isinstance(cb, _ColabTrackerHFCallback) for cb in self.callback_handler.callbacks
         ):
             self.add_callback(_ColabTrackerHFCallback())
         return original_train(self, *args, **kwargs)
