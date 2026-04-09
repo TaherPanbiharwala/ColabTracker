@@ -8,14 +8,18 @@ from IPython import get_ipython  # type: ignore[import]
 
 from colab_tracker.config.secrets import require_secret
 from colab_tracker.config.settings import ColabTrackerSettings
+from colab_tracker.control.interrupt import TrainingInterruptor
+from colab_tracker.core.anomaly import AnomalyConfig, AnomalyDetector
 from colab_tracker.core.completion import CompletionDetector
 from colab_tracker.core.gpu import GPUMonitor, disconnect_gpu
 from colab_tracker.core.state import SharedState
+from colab_tracker.core.tracker import TrainingTracker
 from colab_tracker.notifications.bot import TelegramBot
 from colab_tracker.notifications.formatters import (
     format_completion_notification,
     format_error_notification,
     format_startup,
+    format_training_complete,
 )
 from colab_tracker.notifications.notify import TelegramNotifier, build_inline_keyboard
 
@@ -43,6 +47,21 @@ class ColabMonitor:
             on_complete=self._on_notebook_complete,
             idle_timeout=settings.idle_timeout,
         )
+
+        # Phase 2: training intelligence components
+        self.training_tracker = TrainingTracker(
+            state=self.state,
+            notifier=self.notifier,
+            settings=settings,
+        )
+        self.interruptor = TrainingInterruptor(self.state)
+
+        if settings.anomaly_detection:
+            self.training_tracker.anomaly_detector = AnomalyDetector(AnomalyConfig())
+
+        # Wire training-end callback
+        self.training_tracker._on_training_end = self._on_training_end
+
         self.bot = TelegramBot(
             token=token,
             chat_id=chat_id,
@@ -51,6 +70,9 @@ class ColabMonitor:
             notifier=self.notifier,
             settings=settings,
         )
+        # Give handlers a reference back to this monitor (no circular import —
+        # handlers.py never imports monitor.py)
+        self.bot.handlers._monitor = self
 
         self._ip = get_ipython()
         if self._ip is None:
@@ -59,6 +81,8 @@ class ColabMonitor:
                 "ColabTracker must run inside a Jupyter/Colab notebook."
             )
 
+        self._hooked_framework: Optional[str] = None
+
     def activate(self) -> None:
         self._ip.events.register("pre_run_cell", self._on_cell_start)
         self._ip.events.register("post_run_cell", self._on_cell_complete)
@@ -66,6 +90,24 @@ class ColabMonitor:
 
         self.gpu_monitor.start()
         self.bot.start()
+
+        # Phase 2: auto-detect and hook into the ML framework.
+        # Try eagerly first (covers users who imported their framework before
+        # calling start()), then install a lazy import hook so frameworks
+        # imported AFTER start() also get patched — this is the common Colab
+        # flow where the user does `colab_tracker.start()` in cell 2 and
+        # `import tensorflow as tf; model.fit(...)` in cell 3.
+        try:
+            from colab_tracker.frameworks import install_hooks
+
+            self._hooked_framework = install_hooks(self.training_tracker)
+            if self._hooked_framework:
+                print(
+                    f"[ColabTracker] Auto-detected {self._hooked_framework} "
+                    "— training metrics will be tracked automatically."
+                )
+        except Exception as e:
+            logger.warning(f"[ColabTracker] Framework hook install failed: {e}")
 
         gpu = self.gpu_monitor.get_stats()
         startup_msg = format_startup(
@@ -78,6 +120,15 @@ class ColabMonitor:
     def deactivate(self) -> None:
         self.state.shutdown_event.set()
         self.state.is_active = False
+
+        # Phase 2: clean up framework hooks before stopping the bot
+        try:
+            from colab_tracker.frameworks import remove_hooks
+
+            remove_hooks()
+        except Exception as e:
+            logger.warning(f"[ColabTracker] Framework hook removal failed: {e}")
+
         try:
             self._ip.events.unregister("pre_run_cell", self._on_cell_start)
             self._ip.events.unregister("post_run_cell", self._on_cell_complete)
@@ -96,9 +147,38 @@ class ColabMonitor:
 
     def _on_cell_start(self, info: Any) -> None:
         try:
-            # CRITICAL: reset stop flag each cell so /stop doesn't kill future cells
-            self.state.stop_requested = False
+            # CRITICAL: reset stop flag each cell so /stop doesn't kill future
+            # cells. Uses the locked accessor to avoid racing the Telegram
+            # handler thread that sets the flag (see Batch 1 bugfix).
+            self.state.clear_stop_requested()
             self.state.record_cell_start(info.raw_cell)
+
+            # Lazy framework hook: re-run detection at every cell boundary so
+            # a framework imported in a PRIOR cell gets hooked before the
+            # user's next fit() call. We deliberately do NOT patch
+            # builtins.__import__ — that fires during library-internal init
+            # and races with half-initialized classes (observed with Keras 3:
+            # capturing `keras.Model.fit` mid-tf-init produced AttributeError:
+            # module 'keras.src.backend' has no attribute 'numpy' on the
+            # user's fit call). pre_run_cell is the right seam: prior imports
+            # have fully settled by now. install_hooks() is idempotent, so
+            # calling it per cell is effectively free.
+            #
+            # Known limitation: same-cell `import tf; model.fit(...)` won't
+            # auto-detect — pre_run_cell fires BEFORE the imports. Workaround:
+            # split imports into a prior cell, or use colab_tracker.log().
+            if self._hooked_framework is None:
+                try:
+                    from colab_tracker.frameworks import install_hooks
+
+                    self._hooked_framework = install_hooks(self.training_tracker)
+                    if self._hooked_framework:
+                        logger.debug(
+                            f"[ColabTracker] Lazy-hooked {self._hooked_framework} "
+                            f"at cell start"
+                        )
+                except Exception as e:
+                    logger.debug(f"[ColabTracker] Lazy hook install failed: {e}")
         except Exception as e:
             logger.warning(f"[ColabTracker] pre_run_cell error: {e}")
 
@@ -124,7 +204,8 @@ class ColabMonitor:
                 error_type=etype.__name__ if etype else "Unknown",
                 error_message=str(evalue)[:500] if evalue else "",
             )
-            cell_index = self.state.cells_completed + self.state.cells_failed
+            completed, failed = self.state.snapshot_counts()
+            cell_index = completed + failed
             msg = format_error_notification(
                 cell_index=cell_index,
                 error_type=etype.__name__ if etype else "Unknown",
@@ -142,23 +223,54 @@ class ColabMonitor:
         except Exception as e:
             logger.warning(f"[ColabTracker] Error handler failed: {e}")
 
-        # MUST call showtraceback explicitly — returning None alone suppresses display
+        # MUST call showtraceback explicitly — returning None suppresses display
         with contextlib.suppress(Exception):
             shell.showtraceback((etype, evalue, tb), tb_offset=tb_offset)
         return None
 
+    def _on_training_end(self, summary: dict) -> None:
+        """Called when a training run finishes (from TrainingTracker)."""
+        try:
+            msg = format_training_complete(summary)
+            keyboard = build_inline_keyboard([
+                [
+                    {"text": "📈 Final chart", "callback_data": "chart"},
+                    {"text": "💾 Save to Drive", "callback_data": "save_drive"},
+                ],
+                [
+                    {"text": "🔌 Disconnect GPU", "callback_data": "kill"},
+                ],
+            ])
+            self.notifier.send_message(msg, reply_markup=keyboard)
+        except Exception as e:
+            logger.warning(f"[ColabTracker] Training end notification failed: {e}")
+
     def _on_notebook_complete(self, reason: str) -> None:
         try:
             gpu = self.gpu_monitor.get_stats()
+
+            # Phase 2: include training summary if training was detected
+            training_summary = None
+            if self.training_tracker.metrics_history:
+                training_summary = self.training_tracker._build_final_summary()
+
+            completed, failed = self.state.snapshot_counts()
             msg = format_completion_notification(
-                cells_total=self.state.cells_completed + self.state.cells_failed,
-                cells_failed=self.state.cells_failed,
+                cells_total=completed + failed,
+                cells_failed=failed,
                 elapsed=self.state.elapsed_formatted(),
                 gpu_name=gpu.name if gpu else None,
                 gpu_memory=gpu.memory_used_formatted if gpu else None,
                 auto_disconnect=self.settings.auto_disconnect,
+                training_summary=training_summary,
             )
+
+            # Phase 2: offer chart and save-to-drive alongside keep-alive
             keyboard = build_inline_keyboard([
+                [
+                    {"text": "📈 Chart", "callback_data": "chart"},
+                    {"text": "💾 Save to Drive", "callback_data": "save_drive"},
+                ],
                 [
                     {"text": "🔌 Disconnect now", "callback_data": "kill"},
                     {"text": "⏸ Keep alive", "callback_data": "keepalive"},
@@ -180,7 +292,9 @@ class ColabMonitor:
                     except Exception as e:
                         logger.warning(f"[ColabTracker] Auto-disconnect error: {e}")
 
-                timer: Optional[threading.Timer] = threading.Timer(timeout, _auto_disconnect)
+                timer: Optional[threading.Timer] = threading.Timer(
+                    timeout, _auto_disconnect
+                )
                 timer.daemon = True
                 self.state.keepalive_timer = timer
                 timer.start()

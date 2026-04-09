@@ -50,5 +50,8 @@ warn_return_any = true
 warn_unused_configs = true
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "tests/integration"]
 asyncio_mode = "auto"
+# tests/e2e contains live-Colab notebooks and the standalone smoke script
+# (`smoke_local.py`) — neither is a pytest target.
+norecursedirs = ["tests/e2e"]

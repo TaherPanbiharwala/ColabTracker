@@ -23,6 +23,10 @@ class CompletionDetector:
         self.idle_timeout = idle_timeout
         self._timer: Optional[threading.Timer] = None
         self._completed = False
+        # Guards the _completed check-and-set so atexit + idle timer +
+        # explicit done() can't all fire the callback (which would send
+        # duplicate Telegram messages and disconnect the GPU twice).
+        self._lock = threading.Lock()
 
         atexit.register(self._on_atexit)
 
@@ -39,7 +43,7 @@ class CompletionDetector:
         self._trigger_complete("explicit")
 
     def _on_idle_timeout(self) -> None:
-        if not self.state.is_executing:
+        if not self.state.get_is_executing():
             self._trigger_complete("idle_timeout")
 
     def _on_atexit(self) -> None:
@@ -47,9 +51,10 @@ class CompletionDetector:
 
     def _trigger_complete(self, reason: str) -> None:
         """Fire the completion callback exactly once."""
-        if self._completed:
-            return
-        self._completed = True
+        with self._lock:
+            if self._completed:
+                return
+            self._completed = True
         self._cancel_timer()
 
         logger.debug(f"[ColabTracker] Completion detected: {reason}")

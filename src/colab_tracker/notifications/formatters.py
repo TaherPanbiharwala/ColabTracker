@@ -1,5 +1,5 @@
 import html
-from typing import Optional
+from typing import Any, Optional
 
 
 def escape(text: str) -> str:
@@ -24,7 +24,12 @@ def truncate_traceback(tb_text: str, max_length: int = 2500) -> str:
 
 
 def split_message(text: str, max_length: int = 4096) -> list[str]:
-    """Split a message into chunks that fit Telegram's 4096-char limit."""
+    """Split a message into chunks that fit Telegram's 4096-char limit.
+
+    Avoids splitting inside an open ``<pre>`` block — Telegram's HTML parser
+    rejects chunks with unmatched tags. If the chosen split point falls
+    inside an open pre-block, back off to just before the opening tag.
+    """
     if len(text) <= max_length:
         return [text]
 
@@ -36,6 +41,21 @@ def split_message(text: str, max_length: int = 4096) -> list[str]:
         split_at = text.rfind("\n", 0, max_length)
         if split_at == -1 or split_at < max_length // 2:
             split_at = max_length
+
+        # If we're about to split inside an unclosed <pre> block, back off
+        # to just before the opening <pre> tag so the chunk has balanced
+        # tags. `count` includes occurrences up to split_at.
+        head = text[:split_at]
+        opens = head.count("<pre>")
+        closes = head.count("</pre>")
+        if opens > closes:
+            last_open = head.rfind("<pre>")
+            if last_open > 0:
+                split_at = last_open
+            # If the only <pre> starts at position 0, we can't back off
+            # without an empty chunk — fall through and accept the imbalance;
+            # it will at worst render as literal text, not an exception.
+
         chunks.append(text[:split_at])
         text = text[split_at:].lstrip("\n")
     return chunks
@@ -62,6 +82,7 @@ def format_completion_notification(
     gpu_name: Optional[str] = None,
     gpu_memory: Optional[str] = None,
     auto_disconnect: bool = True,
+    training_summary: Optional[dict] = None,
 ) -> str:
     lines = [
         "✅ <b>Notebook finished</b>",
@@ -69,12 +90,29 @@ def format_completion_notification(
         f"Duration: {elapsed}",
     ]
     if gpu_name:
-        gpu_line = f"GPU: {gpu_name}"
+        gpu_line = f"GPU: {escape(gpu_name)}"
         if gpu_memory:
-            gpu_line += f" ({gpu_memory})"
+            gpu_line += f" ({escape(gpu_memory)})"
         lines.append(gpu_line)
+
+    # Include training summary if training was detected this session
+    if training_summary:
+        lines.append("")
+        if training_summary.get("final_loss") is not None:
+            lines.append(f"📊 Final loss: {training_summary['final_loss']:.4f}")
+        if training_summary.get("best_loss") is not None:
+            lines.append(
+                f"Best loss: {training_summary['best_loss']:.4f} "
+                f"(epoch {training_summary['best_loss_epoch']})"
+            )
+        if training_summary.get("final_accuracy") is not None:
+            acc = training_summary["final_accuracy"]
+            if acc <= 1.0:
+                acc *= 100
+            lines.append(f"Accuracy: {acc:.1f}%")
+
     if auto_disconnect:
-        lines.append("\nWill auto-disconnect GPU in 5 minutes unless you tap Keep alive.")
+        lines.append("\nAuto-disconnect in 5 minutes if no response.")
     return "\n".join(lines)
 
 
@@ -96,9 +134,9 @@ def format_status(
         f"Elapsed: {elapsed}",
     ]
     if gpu_name:
-        gpu_line = f"GPU: {gpu_name}"
+        gpu_line = f"GPU: {escape(gpu_name)}"
         if gpu_memory:
-            gpu_line += f" | {gpu_memory}"
+            gpu_line += f" | {escape(gpu_memory)}"
         if gpu_util is not None:
             gpu_line += f" | {gpu_util}% util"
         lines.append(gpu_line)
@@ -125,9 +163,97 @@ def format_startup(gpu_name: Optional[str] = None, gpu_memory: Optional[str] = N
         "Monitoring all cells.",
     ]
     if gpu_name:
-        gpu_line = f"GPU: {gpu_name}"
+        gpu_line = f"GPU: {escape(gpu_name)}"
         if gpu_memory:
-            gpu_line += f" ({gpu_memory})"
+            gpu_line += f" ({escape(gpu_memory)})"
         lines.append(gpu_line)
-    lines.append("\nCommands: /status /stop /kill /newchat /help")
+    lines.append("\nCommands: /status /stop /kill /metrics /chart /save /help")
+    return "\n".join(lines)
+
+
+# ── Phase 2: Training formatters ─────────────────────────────────────────────
+
+
+def format_training_update(
+    metrics: Any,
+    elapsed: str,
+    eta: Optional[str] = None,
+    gpu_stats: Any = None,
+) -> str:
+    """Format a periodic training progress update."""
+    lines = ["📊 <b>Training progress</b>"]
+
+    if metrics.epoch is not None:
+        epoch_str = f"Epoch: {metrics.epoch}"
+        if metrics.total_epochs:
+            pct = int(metrics.epoch / metrics.total_epochs * 100)
+            epoch_str += f"/{metrics.total_epochs} ({pct}%)"
+        lines.append(epoch_str)
+
+    metric_parts = []
+    if metrics.loss is not None:
+        metric_parts.append(f"Loss: {metrics.loss:.4f}")
+    if metrics.val_loss is not None:
+        metric_parts.append(f"Val: {metrics.val_loss:.4f}")
+    if metrics.accuracy is not None:
+        acc = metrics.accuracy * 100 if metrics.accuracy <= 1.0 else metrics.accuracy
+        metric_parts.append(f"Acc: {acc:.1f}%")
+    if metrics.val_accuracy is not None:
+        val_acc = (
+            metrics.val_accuracy * 100
+            if metrics.val_accuracy <= 1.0
+            else metrics.val_accuracy
+        )
+        metric_parts.append(f"Val Acc: {val_acc:.1f}%")
+    if metric_parts:
+        lines.append(" | ".join(metric_parts))
+
+    time_parts = [f"Elapsed: {elapsed}"]
+    if eta:
+        time_parts.append(f"ETA: {eta}")
+    lines.append(" | ".join(time_parts))
+
+    if gpu_stats:
+        # Escape GPU strings — a weird GPU name with <>& chars from nvidia-smi
+        # would otherwise break Telegram's HTML parser. utilization_pct is
+        # an int, no escaping needed.
+        lines.append(
+            f"GPU: {escape(gpu_stats.memory_used_formatted)} | "
+            f"{gpu_stats.utilization_pct}% util"
+        )
+
+    return "\n".join(lines)
+
+
+def format_anomaly_alert(anomaly: Any) -> str:
+    """Format an anomaly detection alert."""
+    severity_emoji = {"critical": "🔴", "warning": "⚠️", "info": "ℹ️"}
+    emoji = severity_emoji.get(anomaly.severity.value, "⚠️")
+    return (
+        f"{emoji} <b>{escape(anomaly.title)}</b>\n\n"
+        f"{escape(anomaly.description)}"
+    )
+
+
+def format_training_complete(summary: dict) -> str:
+    """Format the training completion message."""
+    lines = ["🎓 <b>Training complete!</b>"]
+
+    if summary.get("final_loss") is not None:
+        loss_line = f"Final loss: {summary['final_loss']:.4f}"
+        if summary.get("best_loss") is not None:
+            loss_line += f" | Best: {summary['best_loss']:.4f} (epoch {summary['best_loss_epoch']})"
+        lines.append(loss_line)
+
+    if summary.get("final_accuracy") is not None:
+        acc = summary["final_accuracy"]
+        if acc <= 1.0:
+            acc *= 100
+        lines.append(f"Accuracy: {acc:.1f}%")
+
+    if summary.get("duration"):
+        lines.append(f"Duration: {summary['duration']}")
+
+    lines.append(f"Epochs: {summary.get('total_epochs', '?')}")
+
     return "\n".join(lines)

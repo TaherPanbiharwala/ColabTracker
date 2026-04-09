@@ -12,7 +12,7 @@ from typing import Any, Optional
 from colab_tracker.config.settings import ColabTrackerSettings
 
 __version__ = "0.1.0"
-__all__ = ["start", "stop", "done"]
+__all__ = ["start", "stop", "done", "log", "should_stop"]
 
 # Module-level singleton
 _tracker_instance = None
@@ -22,11 +22,15 @@ def start(
     auto_disconnect: bool = True,
     disconnect_delay: int = 30,
     debug: bool = False,
-    # Phase 2+ params (accept but ignore for now, avoids breaking changes later)
+    # Phase 2 params
+    metrics_interval: int = 5,
+    metrics_time_interval: int = 10,
+    anomaly_detection: bool = True,
+    auto_stop_on_critical: bool = False,
+    drive_folder: str = "ColabTracker_Results",
+    # Phase 3 params (accepted but unused until Phase 3)
     provider: Optional[str] = None,
     mode: str = "notify",
-    metrics_interval: int = 5,
-    anomaly_detection: bool = True,
     **kwargs: Any,
 ) -> None:
     """
@@ -34,12 +38,15 @@ def start(
 
     Args:
         auto_disconnect: Disconnect GPU when notebook finishes (saves compute units)
-        disconnect_delay: Seconds to wait before disconnecting (for checkpoint saving)
+        disconnect_delay: Seconds to wait before disconnecting
         debug: Enable debug logging
+        metrics_interval: Send training update every N epochs
+        metrics_time_interval: Or every N minutes (whichever comes first)
+        anomaly_detection: Detect loss spikes, NaN, plateaus
+        auto_stop_on_critical: Auto-stop training on NaN/Inf loss
+        drive_folder: Google Drive folder name for /save results
         provider: (Phase 3) LLM provider for AI patching
         mode: (Phase 3) "notify" | "suggest" | "auto"
-        metrics_interval: (Phase 2) Send training update every N epochs
-        anomaly_detection: (Phase 2) Detect loss spikes, NaN, stalls
     """
     global _tracker_instance
 
@@ -51,6 +58,11 @@ def start(
         auto_disconnect=auto_disconnect,
         disconnect_delay=disconnect_delay,
         debug=debug,
+        metrics_interval=metrics_interval,
+        metrics_time_interval=metrics_time_interval,
+        anomaly_detection=anomaly_detection,
+        auto_stop_on_critical=auto_stop_on_critical,
+        drive_folder=drive_folder,
     )
 
     # Import here to avoid circular imports and import-time side effects
@@ -72,3 +84,61 @@ def done() -> None:
     """Signal notebook completion. Sends notification + starts keepalive timer."""
     if _tracker_instance is not None:
         _tracker_instance.mark_complete()
+
+
+def log(
+    epoch: Optional[int] = None,
+    loss: Optional[float] = None,
+    accuracy: Optional[float] = None,
+    val_loss: Optional[float] = None,
+    val_accuracy: Optional[float] = None,
+    learning_rate: Optional[float] = None,
+    step: Optional[int] = None,
+    total_epochs: Optional[int] = None,
+    total_steps: Optional[int] = None,
+    **extras: Any,
+) -> None:
+    """
+    Manually report training metrics. Use this in custom PyTorch training loops.
+
+    Example:
+        for epoch in range(100):
+            loss = train_one_epoch()
+            val_loss = evaluate()
+            colab_tracker.log(epoch=epoch, loss=loss, val_loss=val_loss)
+            if colab_tracker.should_stop():
+                break
+    """
+    if _tracker_instance is not None and hasattr(_tracker_instance, "training_tracker"):
+        from colab_tracker.frameworks.manual import manual_log
+
+        manual_log(
+            _tracker_instance.training_tracker,
+            epoch=epoch,
+            loss=loss,
+            accuracy=accuracy,
+            val_loss=val_loss,
+            val_accuracy=val_accuracy,
+            learning_rate=learning_rate,
+            step=step,
+            total_epochs=total_epochs,
+            total_steps=total_steps,
+            **extras,
+        )
+
+
+def should_stop() -> bool:
+    """
+    Check if the user requested training stop from Telegram.
+
+    Use this in custom PyTorch training loops:
+
+        for epoch in range(100):
+            train()
+            if colab_tracker.should_stop():
+                print("Stopping — requested via Telegram")
+                break
+    """
+    if _tracker_instance is not None and hasattr(_tracker_instance, "interruptor"):
+        return _tracker_instance.interruptor.should_stop()
+    return False
